@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clase privada · Chats con imágenes</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo">C</div>
+          <div>
+            <div class="brandTitle">Clase privada</div>
+            <div class="brandSub" id="brandSub">Chats con imágenes</div>
+          </div>
+        </div>
+        <div class="topbarRight">
+          <div class="pill hidden" id="classPill"></div>
+          <button class="btn btnGhost hidden" id="logoutBtn">Salir</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <section class="card" id="authCard">
+          <div class="tabs">
+            <button class="tab active" id="tabLogin">Entrar</button>
+            <button class="tab" id="tabCreate">Crear clase</button>
+          </div>
+
+          <div class="panel" id="panelLogin">
+            <h2>Entrar a una clase</h2>
+            <p class="muted">Usa el <b>ID de la clase</b> y la <b>clave</b>.</p>
+            <div class="grid2">
+              <label class="field">
+                <span>ID de clase</span>
+                <input id="loginClassId" placeholder="Ej: AbC123xYz9" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Clave</span>
+                <input id="loginPassword" type="password" placeholder="••••" />
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn" id="loginBtn">Entrar</button>
+              <div class="hint">Tip: si recién creaste una clase, copia su ID.</div>
+            </div>
+            <div class="alert hidden" id="loginAlert"></div>
+          </div>
+
+          <div class="panel hidden" id="panelCreate">
+            <h2>Crear una clase privada</h2>
+            <p class="muted">La clave se usa para entrar. Mínimo 4 caracteres.</p>
+            <div class="grid2">
+              <label class="field">
+                <span>Nombre</span>
+                <input id="createName" placeholder="Ej: 3°B Matemática" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Clave</span>
+                <input id="createPassword" type="password" placeholder="••••" />
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn" id="createBtn">Crear</button>
+              <div class="hint" id="createHint"></div>
+            </div>
+            <div class="alert hidden" id="createAlert"></div>
+          </div>
+        </section>
+
+        <section class="layout hidden" id="appLayout">
+          <aside class="sidebar">
+            <div class="sidebarHeader">
+              <div>
+                <div class="sidebarTitle">Chats</div>
+                <div class="muted small">Crea chats y sube imágenes por chat</div>
+              </div>
+            </div>
+
+            <div class="newChat">
+              <input id="newChatTitle" placeholder="Nuevo chat (ej: Tarea 1)" />
+              <button class="btn btnSmall" id="newChatBtn">Crear</button>
+            </div>
+
+            <div class="list" id="chatList"></div>
+          </aside>
+
+          <section class="main">
+            <div class="mainHeader">
+              <div>
+                <div class="mainTitle" id="chatTitle">Selecciona un chat</div>
+                <div class="muted small" id="chatMeta"></div>
+              </div>
+              <div class="mainActions">
+                <label class="btn btnGhost">
+                  <input class="file" type="file" id="uploadInput" accept="image/*" />
+                  Subir imagen
+                </label>
+              </div>
+            </div>
+
+            <div class="alert hidden" id="appAlert"></div>
+            <div class="gallery" id="gallery"></div>
+            <div class="empty hidden" id="emptyState">
+              <div class="emptyTitle">Sin imágenes todavía</div>
+              <div class="muted">Sube una imagen para este chat.</div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
+
