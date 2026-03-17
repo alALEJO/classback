@@ -5,12 +5,12 @@ const helmet = require("helmet");
 const multer = require("multer");
 const bcrypt = require("bcryptjs");
 const { nanoid } = require("nanoid");
-const sqlite3 = require("sqlite3");
-const { open } = require("sqlite");
+const { config } = require("./config");
+const { run, get, all, initSchema } = require("./db");
+const { B2_ENABLED, putImage, signedGetUrl } = require("./storage/b2");
 
-const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, "data.sqlite");
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
+const PORT = config.port;
+const UPLOAD_DIR = path.isAbsolute(config.uploadDir) ? config.uploadDir : path.join(__dirname, config.uploadDir);
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -40,51 +40,16 @@ function requireAuth(req, res, next) {
   return next();
 }
 
-async function initDb() {
-  const db = await open({ filename: DB_PATH, driver: sqlite3.Database });
-  await db.exec(`
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS classes (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS chats (
-      id TEXT PRIMARY KEY,
-      class_id TEXT NOT NULL,
-      title TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS images (
-      id TEXT PRIMARY KEY,
-      chat_id TEXT NOT NULL,
-      storage_name TEXT NOT NULL,
-      original_name TEXT NOT NULL,
-      mime_type TEXT NOT NULL,
-      size_bytes INTEGER NOT NULL,
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_chats_class_id ON chats(class_id);
-    CREATE INDEX IF NOT EXISTS idx_images_chat_id ON images(chat_id);
-  `);
-  return db;
-}
-
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || "").slice(0, 12);
-      cb(null, `${nanoid(16)}${ext}`);
-    },
-  }),
+  storage: B2_ENABLED
+    ? multer.memoryStorage()
+    : multer.diskStorage({
+        destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+        filename: (_req, file, cb) => {
+          const ext = path.extname(file.originalname || "").slice(0, 12);
+          cb(null, `${nanoid(16)}${ext}`);
+        },
+      }),
   limits: {
     fileSize: 10 * 1024 * 1024,
   },
@@ -96,8 +61,6 @@ const upload = multer({
   },
 });
 
-let db;
-
 app.post("/api/classes", async (req, res) => {
   const name = (req.body?.name || "").trim();
   const password = String(req.body?.password || "");
@@ -108,13 +71,7 @@ app.post("/api/classes", async (req, res) => {
   const password_hash = await bcrypt.hash(password, 10);
   const created_at = Date.now();
 
-  await db.run(
-    "INSERT INTO classes (id, name, password_hash, created_at) VALUES (?, ?, ?, ?)",
-    id,
-    name,
-    password_hash,
-    created_at
-  );
+  await run("INSERT INTO classes (id, name, password_hash, created_at) VALUES ($1, $2, $3, $4)", id, name, password_hash, created_at);
 
   return res.json({ classId: id, name });
 });
@@ -125,7 +82,7 @@ app.post("/api/login", async (req, res) => {
   if (!classId) return res.status(400).json({ error: "missing_classId" });
   if (!password) return res.status(400).json({ error: "missing_password" });
 
-  const row = await db.get("SELECT id, name, password_hash FROM classes WHERE id = ?", classId);
+  const row = await get("SELECT id, name, password_hash FROM classes WHERE id = $1", classId);
   if (!row) return res.status(404).json({ error: "class_not_found" });
   const ok = await bcrypt.compare(password, row.password_hash);
   if (!ok) return res.status(401).json({ error: "invalid_credentials" });
@@ -136,16 +93,13 @@ app.post("/api/login", async (req, res) => {
 });
 
 app.get("/api/me", requireAuth, async (req, res) => {
-  const c = await db.get("SELECT id, name, created_at FROM classes WHERE id = ?", req.session.classId);
+  const c = await get("SELECT id, name, created_at FROM classes WHERE id = $1", req.session.classId);
   if (!c) return res.status(401).json({ error: "invalid_token" });
   return res.json({ token: req.token, class: c });
 });
 
 app.get("/api/chats", requireAuth, async (req, res) => {
-  const chats = await db.all(
-    "SELECT id, title, created_at FROM chats WHERE class_id = ? ORDER BY created_at DESC",
-    req.session.classId
-  );
+  const chats = await all("SELECT id, title, created_at FROM chats WHERE class_id = $1 ORDER BY created_at DESC", req.session.classId);
   return res.json({ chats });
 });
 
@@ -155,18 +109,12 @@ app.post("/api/chats", requireAuth, async (req, res) => {
 
   const id = nanoid(10);
   const created_at = Date.now();
-  await db.run(
-    "INSERT INTO chats (id, class_id, title, created_at) VALUES (?, ?, ?, ?)",
-    id,
-    req.session.classId,
-    title,
-    created_at
-  );
+  await run("INSERT INTO chats (id, class_id, title, created_at) VALUES ($1, $2, $3, $4)", id, req.session.classId, title, created_at);
   return res.json({ chat: { id, title, created_at } });
 });
 
 async function ensureChatBelongsToClass(chatId, classId) {
-  const chat = await db.get("SELECT id, class_id, title FROM chats WHERE id = ?", chatId);
+  const chat = await get("SELECT id, class_id, title FROM chats WHERE id = $1", chatId);
   if (!chat) return { ok: false, status: 404, error: "chat_not_found" };
   if (chat.class_id !== classId) return { ok: false, status: 403, error: "forbidden" };
   return { ok: true, chat };
@@ -177,16 +125,28 @@ app.get("/api/chats/:chatId/images", requireAuth, async (req, res) => {
   const access = await ensureChatBelongsToClass(chatId, req.session.classId);
   if (!access.ok) return res.status(access.status).json({ error: access.error });
 
-  const images = await db.all(
-    "SELECT id, original_name, mime_type, size_bytes, created_at FROM images WHERE chat_id = ? ORDER BY created_at DESC",
+  const images = await all(
+    "SELECT id, storage_name, b2_bucket, b2_key, original_name, mime_type, size_bytes, created_at FROM images WHERE chat_id = $1 ORDER BY created_at DESC",
     chatId
   );
+
+  const mapped = [];
+  for (const img of images) {
+    if (img.b2_key && B2_ENABLED) {
+      const url = await signedGetUrl({
+        bucket: img.b2_bucket,
+        key: img.b2_key,
+        mimeType: img.mime_type,
+        originalName: img.original_name,
+      });
+      mapped.push({ ...img, url, storage: "b2" });
+    } else {
+      mapped.push({ ...img, url: `/files/${img.id}?token=${encodeURIComponent(req.token)}`, storage: "local" });
+    }
+  }
   return res.json({
     chat: { id: access.chat.id, title: access.chat.title },
-    images: images.map((img) => ({
-      ...img,
-      url: `/files/${img.id}?token=${encodeURIComponent(req.token)}`,
-    })),
+    images: mapped,
   });
 });
 
@@ -205,16 +165,37 @@ app.post(
     if (!req.file) return res.status(400).json({ error: "missing_file" });
 
     const id = nanoid(12);
-    await db.run(
-      `INSERT INTO images (id, chat_id, storage_name, original_name, mime_type, size_bytes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    const now = Date.now();
+
+    let storage_name = null;
+    let b2_key = null;
+    let b2_bucket = null;
+
+    if (B2_ENABLED) {
+      const ext = path.extname(req.file.originalname || "").slice(0, 12);
+      b2_key = `${chatId}/${id}${ext}`;
+      const uploaded = await putImage({
+        key: b2_key,
+        body: req.file.buffer,
+        contentType: req.file.mimetype,
+      });
+      b2_bucket = uploaded.bucket;
+    } else {
+      storage_name = req.file.filename;
+    }
+
+    await run(
+      `INSERT INTO images (id, chat_id, storage_name, b2_bucket, b2_key, original_name, mime_type, size_bytes, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       id,
       chatId,
-      req.file.filename,
+      storage_name,
+      b2_bucket,
+      b2_key,
       req.file.originalname,
       req.file.mimetype,
       req.file.size,
-      Date.now()
+      now
     );
 
     return res.json({
@@ -223,25 +204,33 @@ app.post(
         original_name: req.file.originalname,
         mime_type: req.file.mimetype,
         size_bytes: req.file.size,
-        created_at: Date.now(),
-        url: `/files/${id}?token=${encodeURIComponent(req.token)}`,
+        created_at: now,
+        url: B2_ENABLED
+          ? await signedGetUrl({
+              bucket: b2_bucket,
+              key: b2_key,
+              mimeType: req.file.mimetype,
+              originalName: req.file.originalname,
+            })
+          : `/files/${id}?token=${encodeURIComponent(req.token)}`,
       },
     });
   }
 );
 
 app.get("/files/:imageId", async (req, res) => {
+  if (B2_ENABLED) return res.status(404).send("not_found");
   const token = getToken(req);
   if (!token) return res.status(401).send("missing_token");
   const session = sessions.get(token);
   if (!session) return res.status(401).send("invalid_token");
 
   const imageId = String(req.params.imageId || "").trim();
-  const row = await db.get(
+  const row = await get(
     `SELECT images.id, images.storage_name, images.original_name, images.mime_type, chats.class_id
      FROM images
      JOIN chats ON chats.id = images.chat_id
-     WHERE images.id = ?`,
+     WHERE images.id = $1`,
     imageId
   );
   if (!row) return res.status(404).send("not_found");
@@ -264,9 +253,8 @@ app.use((err, _req, res, _next) => {
   return res.status(500).json({ error: "server_error" });
 });
 
-initDb()
-  .then((d) => {
-    db = d;
+initSchema()
+  .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
