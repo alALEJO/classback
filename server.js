@@ -15,13 +15,45 @@ const UPLOAD_DIR = path.isAbsolute(config.uploadDir) ? config.uploadDir : path.j
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const app = express();
-app.use(helmet());
+// CSP por defecto solo permite img desde 'self'. Las URLs firmadas de B2 usan el host del S3 endpoint
+// (ej. s3.us-east-005.backblazeb2.com), que NO coincide con *.backblazeb2.com (un solo nivel).
+const b2ImgHost =
+  config.b2.enabled && config.b2.endpoint
+    ? (() => {
+        try {
+          return new URL(config.b2.endpoint).host;
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+const imgSrcDirectives = ["'self'", "data:", "blob:"];
+if (b2ImgHost) imgSrcDirectives.push(`https://${b2ImgHost}`);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        "img-src": imgSrcDirectives,
+      },
+    },
+  })
+);
 app.use(express.json({ limit: "2mb" }));
 
 app.use(express.static(path.join(__dirname, "public")));
 
 /** @type {Map<string, { classId: string, createdAt: number }>} */
 const sessions = new Map();
+
+/** pg devuelve BIGINT como string; JSON necesita número para fechas en el cliente */
+function asNumber(v) {
+  if (v == null) return v;
+  if (typeof v === "bigint") return Number(v);
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
 
 function getToken(req) {
   const auth = req.headers.authorization || "";
@@ -95,12 +127,14 @@ app.post("/api/login", async (req, res) => {
 app.get("/api/me", requireAuth, async (req, res) => {
   const c = await get("SELECT id, name, created_at FROM classes WHERE id = $1", req.session.classId);
   if (!c) return res.status(401).json({ error: "invalid_token" });
-  return res.json({ token: req.token, class: c });
+  return res.json({ token: req.token, class: { ...c, created_at: asNumber(c.created_at) } });
 });
 
 app.get("/api/chats", requireAuth, async (req, res) => {
   const chats = await all("SELECT id, title, created_at FROM chats WHERE class_id = $1 ORDER BY created_at DESC", req.session.classId);
-  return res.json({ chats });
+  return res.json({
+    chats: chats.map((ch) => ({ ...ch, created_at: asNumber(ch.created_at) })),
+  });
 });
 
 app.post("/api/chats", requireAuth, async (req, res) => {
@@ -132,6 +166,11 @@ app.get("/api/chats/:chatId/images", requireAuth, async (req, res) => {
 
   const mapped = [];
   for (const img of images) {
+    const base = {
+      ...img,
+      size_bytes: asNumber(img.size_bytes),
+      created_at: asNumber(img.created_at),
+    };
     if (img.b2_key && B2_ENABLED) {
       const url = await signedGetUrl({
         bucket: img.b2_bucket,
@@ -139,9 +178,9 @@ app.get("/api/chats/:chatId/images", requireAuth, async (req, res) => {
         mimeType: img.mime_type,
         originalName: img.original_name,
       });
-      mapped.push({ ...img, url, storage: "b2" });
+      mapped.push({ ...base, url, storage: "b2" });
     } else {
-      mapped.push({ ...img, url: `/files/${img.id}?token=${encodeURIComponent(req.token)}`, storage: "local" });
+      mapped.push({ ...base, url: `/files/${img.id}?token=${encodeURIComponent(req.token)}`, storage: "local" });
     }
   }
   return res.json({

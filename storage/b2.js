@@ -29,13 +29,19 @@ async function putImage({ key, body, contentType }) {
 
 async function signedGetUrl({ bucket, key, mimeType, originalName }) {
   if (!b2Client) throw new Error("b2_not_configured");
+  const resolvedBucket = bucket || config.b2.bucket;
+  if (!resolvedBucket || !key) throw new Error("b2_missing_bucket_or_key");
+  // filename solo ASCII en la firma evita problemas con comillas/unicode en algunos navegadores
+  const safeName = String(originalName || "image")
+    .replace(/[^\w.\-]+/g, "_")
+    .slice(0, 120);
   return await getSignedUrl(
     b2Client,
     new GetObjectCommand({
-      Bucket: bucket,
+      Bucket: resolvedBucket,
       Key: key,
       ResponseContentType: mimeType,
-      ResponseContentDisposition: `inline; filename="${encodeURIComponent(originalName)}"`,
+      ResponseContentDisposition: `inline; filename="${safeName}"`,
     }),
     { expiresIn: config.b2.signedUrlTtlSeconds }
   );

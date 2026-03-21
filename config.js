@@ -9,6 +9,7 @@ function env(name, { required = false, defaultValue } = {}) {
   return String(v);
 }
 
+
 function envNumber(name, { required = false, defaultValue, min, max } = {}) {
   const raw = env(name, { required, defaultValue });
   if (raw == null) return raw;
@@ -17,6 +18,34 @@ function envNumber(name, { required = false, defaultValue, min, max } = {}) {
   if (min != null && n < min) return min;
   if (max != null && n > max) return max;
   return n;
+}
+
+function toHttpsUrlOrEmpty(value, envName) {
+  if (!value) return "";
+  const trimmed = String(value).trim();
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    throw new Error(`Invalid URL env var: ${envName}`);
+  }
+  if (!/^https?:$/i.test(parsed.protocol)) {
+    throw new Error(`Invalid protocol for env var: ${envName}`);
+  }
+  return parsed.toString().replace(/\/$/, "");
+}
+
+function redactConnectionString(value) {
+  if (!value) return "";
+  try {
+    const u = new URL(value);
+    if (u.password) u.password = "***";
+    if (u.username) u.username = "***";
+    return u.toString();
+  } catch {
+    return "***";
+  }
 }
 
 const config = {
@@ -34,11 +63,11 @@ const config = {
 
   // B2 (S3 compatible)
   b2: {
-    endpoint: env("B2_S3_ENDPOINT"),
-    region: env("B2_REGION"),
-    accessKeyId: env("B2_ACCESS_KEY_ID"),
-    secretAccessKey: env("B2_SECRET_ACCESS_KEY"),
-    bucket: env("B2_BUCKET"),
+    endpoint: toHttpsUrlOrEmpty(env("B2_S3_ENDPOINT", { defaultValue: "" }), "B2_S3_ENDPOINT"),
+    region: env("B2_REGION", { defaultValue: "" }),
+    accessKeyId: env("B2_ACCESS_KEY_ID", { defaultValue: "" }),
+    secretAccessKey: env("B2_SECRET_ACCESS_KEY", { defaultValue: "" }),
+    bucket: env("B2_BUCKET", { defaultValue: "" }),
     signedUrlTtlSeconds: envNumber("B2_SIGNED_URL_TTL_SECONDS", {
       defaultValue: 600,
       min: 10,
@@ -55,5 +84,23 @@ config.b2.enabled = Boolean(
     config.b2.bucket
 );
 
-module.exports = { config, env, envNumber };
+function getSafeRuntimeConfig() {
+  return {
+    port: config.port,
+    pgSsl: config.pgSsl !== false,
+    databaseUrl: redactConnectionString(config.databaseUrl),
+    uploadDir: config.uploadDir,
+    b2: {
+      enabled: config.b2.enabled,
+      endpoint: config.b2.endpoint || "",
+      region: config.b2.region || "",
+      bucket: config.b2.bucket || "",
+      accessKeyId: config.b2.accessKeyId ? `${config.b2.accessKeyId.slice(0, 4)}***` : "",
+      secretAccessKey: config.b2.secretAccessKey ? "***" : "",
+      signedUrlTtlSeconds: config.b2.signedUrlTtlSeconds,
+    },
+  };
+}
+
+module.exports = { config, env, envNumber, getSafeRuntimeConfig };
 

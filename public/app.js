@@ -8,23 +8,25 @@ const state = {
 };
 
 function fmtDate(ts) {
-  try {
-    return new Date(ts).toLocaleString();
-  } catch {
-    return "";
-  }
+  if (ts == null || ts === "") return "";
+  const ms = typeof ts === "string" ? Number(ts) : ts;
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString();
 }
 
 function bytes(n) {
-  if (!Number.isFinite(n)) return "";
+  const v = typeof n === "string" ? Number(n) : n;
+  if (!Number.isFinite(v)) return "";
   const units = ["B", "KB", "MB", "GB"];
   let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
+  let size = v;
+  while (size >= 1024 && i < units.length - 1) {
+    size /= 1024;
     i++;
   }
-  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  return `${size.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
 function setAlert(el, msg) {
